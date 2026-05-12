@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TG Bridge — Login</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="centered">
+    <div class="login-box">
+        <h1>🔒 TG Bridge</h1>
+        <form method="post" action="/login">
+            <input type="password" name="password" placeholder="Mot de passe" required autofocus>
+            <button type="submit">Entrer</button>
+        </form>
+        {% if request.query_params.get('error') %}
+        <p class="error">Mot de passe incorrect.</p>
+        {% endif %}
+    </div>
+</body>
+</html>

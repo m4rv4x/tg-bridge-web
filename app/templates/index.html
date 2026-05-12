@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TG Bridge</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <header>
+        <div class="container">
+            <h1>📡 TG Bridge</h1>
+            <span id="status-pill" class="disconnected">Vérification…</span>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Tabs -->
+        <div class="tabs">
+            <button class="tab-btn active" onclick="showTab('tab-auth')">🔐 Connexion</button>
+            <button class="tab-btn" onclick="showTab('tab-rules')">📋 Règles</button>
+            <button class="tab-btn" onclick="showTab('tab-chats')">💬 Chats</button>
+            <button class="tab-btn" onclick="showTab('tab-logs')">📜 Logs</button>
+        </div>
+
+        <!-- TAB AUTH -->
+        <div id="tab-auth" class="tab-panel active">
+            <div class="card">
+                <h2>Connexion Telegram</h2>
+                <div id="auth-box">
+                    <p class="empty">Chargement…</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB RULES -->
+        <div id="tab-rules" class="tab-panel">
+            <div class="card">
+                <h2>➕ Nouvelle règle</h2>
+                <form id="rule-form" onsubmit="createRule(event)">
+                    <div class="form-grid">
+                        <div>
+                            <label>Nom</label>
+                            <input type="text" name="name" placeholder="ex: Alertes BTC" required>
+                        </div>
+                        <div>
+                            <label>Source (Chat ID)</label>
+                            <input type="number" name="source_id" placeholder="-1001234567890" required>
+                        </div>
+                        <div>
+                            <label>Destination (Chat ID)</label>
+                            <input type="number" name="dest_id" placeholder="-1009876543210" required>
+                        </div>
+                        <div>
+                            <label>Header (optionnel)</label>
+                            <input type="text" name="header" placeholder="[ALERTE]">
+                        </div>
+                        <div>
+                            <label>Tous les mots (séparés par ,)</label>
+                            <input type="text" name="all_keywords" placeholder="BTC, buy">
+                        </div>
+                        <div>
+                            <label>Au moins un mot (séparés par ,)</label>
+                            <input type="text" name="any_keywords" placeholder="TP1, TP2">
+                        </div>
+                        <div>
+                            <label>Exclure (séparés par ,)</label>
+                            <input type="text" name="exclude_keywords" placeholder="scam, spam">
+                        </div>
+                        <div>
+                            <label>Regex (optionnel)</label>
+                            <input type="text" name="regex" placeholder="^BTC\s+\d+">
+                        </div>
+                        <div>
+                            <label>Longueur min</label>
+                            <input type="number" name="min_length" value="0" min="0">
+                        </div>
+                        <div>
+                            <label>Longueur max (0 = illimité)</label>
+                            <input type="number" name="max_length" value="0" min="0">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Créer la règle</button>
+                </form>
+            </div>
+
+            <div class="card">
+                <h2>📋 Règles actives</h2>
+                <div id="rules-list"><p class="empty">Chargement…</p></div>
+            </div>
+        </div>
+
+        <!-- TAB CHATS -->
+        <div id="tab-chats" class="tab-panel">
+            <div class="card">
+                <h2>💬 Chats disponibles</h2>
+                <input type="text" id="chat-search" class="search-box" placeholder="Rechercher un chat…" oninput="filterChats()">
+                <div id="chats-list"><p class="empty">Chargement…</p></div>
+            </div>
+
+            <div class="card">
+                <h2>🧪 Envoyer un message test</h2>
+                <form onsubmit="sendTest(event)" class="form-grid">
+                    <div>
+                        <label>Chat ID</label>
+                        <input type="number" id="test-chat-id" placeholder="-1001234567890" required>
+                    </div>
+                    <div>
+                        <label>Message</label>
+                        <input type="text" id="test-message" placeholder="Hello world" required>
+                    </div>
+                    <div style="display:flex;align-items:flex-end;">
+                        <button type="submit" class="btn btn-success">Envoyer</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- TAB LOGS -->
+        <div id="tab-logs" class="tab-panel">
+            <div class="card">
+                <h2>📜 Derniers forwards</h2>
+                <div id="logs-list"><p class="empty">Chargement…</p></div>
+            </div>
+        </div>
+    </div>
+
+<script>
+// ------------------ Tabs ------------------
+function showTab(id) {
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    event.target.classList.add('active');
+    if (id === 'tab-chats') loadChats();
+    if (id === 'tab-logs') loadLogs();
+    if (id === 'tab-rules') loadRules();
+}
+
+// ------------------ Status / QR ------------------
+let authCheckInterval;
+
+async function loadStatus() {
+    try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        const pill = document.getElementById('status-pill');
+        if (data.authorized) {
+            pill.textContent = '✅ Connecté';
+            pill.className = 'connected';
+            document.getElementById('auth-box').innerHTML = `
+                <div style="text-align:center;padding:20px;">
+                    <p style="font-size:1.2rem;color:var(--success);font-weight:700;">✅ Connecté à Telegram</p>
+                    <p class="empty">Le bot écoute et forward les messages selon tes règles.</p>
+                </div>`;
+            if (authCheckInterval) { clearInterval(authCheckInterval); authCheckInterval = null; }
+        } else {
+            pill.textContent = '❌ Déconnecté';
+            pill.className = 'disconnected';
+            // Rafraîchit le QR à chaque poll (le backend régénère si > 45 s)
+            await loadQr();
+            if (!authCheckInterval) authCheckInterval = setInterval(loadStatus, 4000);
+        }
+    } catch (e) {
+        console.error(e);
+    }
+}
+
+async function loadQr() {
+    try {
+        const res = await fetch('/api/qr');
+        const data = await res.json();
+        const box = document.getElementById('auth-box');
+        if (data.authorized) {
+            loadStatus();
+            return;
+        }
+        if (!data.qr) {
+            box.innerHTML = '<p class="empty">Génération du QR en cours…</p>';
+            return;
+        }
+        box.innerHTML = `
+            <div class="qr-wrap">
+                <p style="margin-bottom:12px;font-weight:600;">Scanne ce QR code avec l'app Telegram :</p>
+                <p style="font-size:0.85rem;color:var(--muted);margin-bottom:12px;">
+                    Paramètres → Appareils → Lier un appareil
+                </p>
+                <img src="${data.qr}" alt="QR Code" style="max-width:260px;border-radius:10px;box-shadow:var(--shadow);">
+                <p style="margin-top:16px;color:var(--muted);font-size:0.85rem;">
+                    ⏱️ Valide 60 secondes — rafraîchi automatiquement
+                </p>
+                <p style="margin-top:8px;">
+                    <button class="btn btn-sm" onclick="loadQr()">🔄 Forcer le rafraîchissement</button>
+                </p>
+            </div>`;
+    } catch (e) {
+        document.getElementById('auth-box').innerHTML = '<p class="empty">Erreur de chargement du QR. Réessaie dans quelques secondes.</p>';
+    }
+}
+
+// ------------------ Rules ------------------
+async function loadRules() {
+    try {
+        const res = await fetch('/api/rules');
+        const rules = await res.json();
+        const container = document.getElementById('rules-list');
+        if (!rules.length) {
+            container.innerHTML = '<p class="empty">Aucune règle. Crée-en une ci-dessus.</p>';
+            return;
+        }
+        let html = `<table>
+            <thead><tr>
+                <th>Nom</th><th>Source → Dest</th><th>Filtres</th><th>Statut</th><th>Actions</th>
+            </tr></thead><tbody>`;
+        for (const r of rules) {
+            const tags = [];
+            if (r.all_keywords.length) tags.push(...r.all_keywords.map(k => `<span class="tag tag-green">ALL:${k}</span>`));
+            if (r.any_keywords.length) tags.push(...r.any_keywords.map(k => `<span class="tag">ANY:${k}</span>`));
+            if (r.exclude_keywords.length) tags.push(...r.exclude_keywords.map(k => `<span class="tag tag-red">NOT:${k}</span>`));
+            if (r.regex) tags.push(`<span class="tag tag-gray">regex</span>`);
+            if (r.min_length) tags.push(`<span class="tag tag-gray">min:${r.min_length}</span>`);
+            if (r.max_length) tags.push(`<span class="tag tag-gray">max:${r.max_length}</span>`);
+
+            html += `<tr>
+                <td><strong>${escapeHtml(r.name)}</strong>${r.header ? `<br><small style="color:var(--muted)">${escapeHtml(r.header)}</small>` : ''}</td>
+                <td>${r.source_id} → ${r.dest_id}</td>
+                <td>${tags.join(' ') || '<span class="tag tag-gray">aucun</span>'}</td>
+                <td>${r.enabled ? '<span class="tag tag-green">ON</span>' : '<span class="tag tag-red">OFF</span>'}</td>
+                <td>
+                    <button class="btn btn-sm ${r.enabled ? 'btn-danger' : 'btn-success'}" onclick="toggleRule(${r.id})">${r.enabled ? 'Désactiver' : 'Activer'}</button>
+                    <button class="btn btn-sm btn-danger" onclick="deleteRule(${r.id})">🗑️</button>
+                </td>
+            </tr>`;
+        }
+        html += '</tbody></table>';
+        container.innerHTML = html;
+    } catch (e) {
+        console.error(e);
+    }
+}
+
+async function createRule(e) {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const body = {
+        name: fd.get('name'),
+        source_id: parseInt(fd.get('source_id')),
+        dest_id: parseInt(fd.get('dest_id')),
+        header: fd.get('header') || '',
+        all_keywords: splitCsv(fd.get('all_keywords')),
+        any_keywords: splitCsv(fd.get('any_keywords')),
+        exclude_keywords: splitCsv(fd.get('exclude_keywords')),
+        min_length: parseInt(fd.get('min_length') || 0),
+        max_length: parseInt(fd.get('max_length') || 0),
+        regex: fd.get('regex') || '',
+    };
+    try {
+        const res = await fetch('/api/rules', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body)
+        });
+        if (res.ok) {
+            e.target.reset();
+            loadRules();
+        } else {
+            alert('Erreur lors de la création.');
+        }
+    } catch (e) { alert('Erreur réseau.'); }
+}
+
+async function toggleRule(id) {
+    await fetch(`/api/rules/${id}/toggle`, {method: 'POST'});
+    loadRules();
+}
+
+async function deleteRule(id) {
+    if (!confirm('Supprimer cette règle ?')) return;
+    await fetch(`/api/rules/${id}`, {method: 'DELETE'});
+    loadRules();
+}
+
+function splitCsv(val) {
+    if (!val) return [];
+    return val.split(',').map(s => s.trim()).filter(Boolean);
+}
+
+// ------------------ Chats ------------------
+let allChats = [];
+
+async function loadChats() {
+    try {
+        const res = await fetch('/api/dialogs');
+        allChats = await res.json();
+        renderChats(allChats);
+    } catch (e) {
+        document.getElementById('chats-list').innerHTML = '<p class="empty">Erreur de chargement.</p>';
+    }
+}
+
+function renderChats(list) {
+    const container = document.getElementById('chats-list');
+    if (!list.length) {
+        container.innerHTML = '<p class="empty">Aucun chat trouvé.</p>';
+        return;
+    }
+    let html = `<table><thead><tr><th>Type</th><th>Nom</th><th>Chat ID</th><th>Action</th></tr></thead><tbody>`;
+    for (const c of list) {
+        const icon = c.type === 'channel' ? '📢' : c.type === 'group' ? '👥' : '👤';
+        html += `<tr>
+            <td>${icon} ${c.type}</td>
+            <td>${escapeHtml(c.name)}</td>
+            <td><code>${c.id}</code></td>
+            <td><button class="btn btn-sm" onclick="copyId(${c.id})">📋 Copier ID</button></td>
+        </tr>`;
+    }
+    html += '</tbody></table>';
+    container.innerHTML = html;
+}
+
+function filterChats() {
+    const q = document.getElementById('chat-search').value.toLowerCase();
+    renderChats(allChats.filter(c => c.name.toLowerCase().includes(q) || String(c.id).includes(q)));
+}
+
+function copyId(id) {
+    navigator.clipboard.writeText(String(id));
+    alert('ID copié : ' + id);
+}
+
+async function sendTest(e) {
+    e.preventDefault();
+    const chatId = document.getElementById('test-chat-id').value;
+    const msg = document.getElementById('test-message').value;
+    const fd = new FormData();
+    fd.append('chat_id', chatId);
+    fd.append('message', msg);
+    try {
+        const res = await fetch('/api/send-test', {method: 'POST', body: fd});
+        const data = await res.json();
+        alert(data.ok ? 'Message envoyé !' : 'Échec de l\'envoi.');
+    } catch (e) { alert('Erreur réseau.'); }
+}
+
+// ------------------ Logs ------------------
+async function loadLogs() {
+    try {
+        const res = await fetch('/api/logs?limit=50');
+        const logs = await res.json();
+        const container = document.getElementById('logs-list');
+        if (!logs.length) {
+            container.innerHTML = '<p class="empty">Aucun log pour l\'instant.</p>';
+            return;
+        }
+        let html = `<table><thead><tr><th>Date</th><th>Règle</th><th>Preview</th><th>Status</th></tr></thead><tbody>`;
+        for (const l of logs) {
+            const statusColor = l.status === 'ok' ? 'var(--success)' : l.status === 'error' ? 'var(--danger)' : 'var(--muted)';
+            html += `<tr>
+                <td style="white-space:nowrap;font-size:0.85rem;color:var(--muted)">${new Date(l.created_at).toLocaleString('fr-FR')}</td>
+                <td><strong>${escapeHtml(l.rule_name)}</strong><br><small>${l.source_id}→${l.dest_id}</small></td>
+                <td>${escapeHtml(l.preview) || '<em>média</em>'}</td>
+                <td><span style="color:${statusColor};font-weight:700;text-transform:uppercase;font-size:0.8rem;">${l.status}</span></td>
+            </tr>`;
+        }
+        html += '</tbody></table>';
+        container.innerHTML = html;
+    } catch (e) {
+        console.error(e);
+    }
+}
+
+// ------------------ Utils ------------------
+function escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// ------------------ Init ------------------
+loadStatus();
+loadRules();
+</script>
+</body>
+</html>
