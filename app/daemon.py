@@ -31,8 +31,12 @@ def _matches(rule, text: str) -> bool:
         return False
     if rule.max_length and len(text) > rule.max_length:
         return False
-    if rule.regex and not re.search(rule.regex, text, re.IGNORECASE):
-        return False
+    if rule.regex:
+        try:
+            if not re.search(rule.regex, text, re.IGNORECASE):
+                return False
+        except re.error:
+            return False
     return True
 
 
